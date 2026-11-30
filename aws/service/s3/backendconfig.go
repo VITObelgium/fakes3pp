@@ -26,6 +26,8 @@ type backendConfigFileEntry struct {
 	Credentials  map[string]any `yaml:"credentials" json:"credentials"`
 	Endpoint     string         `yaml:"endpoint" json:"endpoint"`
 	Capabilities []string       `yaml:"capabilities,omitempty" json:"capabilities,omitempty"`
+	// Requests matching one of these filters are answered by the proxy without contacting the backend.
+	RequestFilters []requestFilterFileEntry `yaml:"requestFilters,omitempty" json:"requestFilters,omitempty"`
 }
 
 type awsBackendCredentialFile struct {
@@ -292,6 +294,9 @@ type backendConfigEntry struct {
 	//A list of capabilities supported by the backend.
 	//Check interfaces/backend-s3-capabilities for a definition of capabilities
 	capabilities []s3ifaces.S3Capability
+
+	// Ordered list of request filters (first match wins)
+	requestFilters []requestFilter
 }
 
 // ErrNoMatchingCredentialRule is returned when no credential rule matches the selection context.
@@ -443,7 +448,9 @@ func (bce *backendConfigEntry) fromBackendConfigFileEntry(input backendConfigFil
 		}
 		bce.capabilities = append(bce.capabilities, typedCapability)
 	}
-	return nil
+
+	bce.requestFilters, err = buildRequestFilters(input.RequestFilters)
+	return err
 }
 
 type backendsConfig struct {
@@ -484,7 +491,7 @@ func getBackendsConfigFromBytes(inputBytes []byte, legacyBehavior bool, relative
 		backendCfg := backendConfigEntry{}
 		err = backendCfg.fromBackendConfigFileEntry(backendRawCfg, relativepath)
 		if err != nil {
-			return nil, fmt.Errorf("invalid config %v resulted in %s", backendRawCfg, err)
+			return nil, fmt.Errorf("invalid config for backend %q: %w", backendRawCfg.RegionName, err)
 		}
 		result.backends[backendRawCfg.RegionName] = backendCfg
 	}

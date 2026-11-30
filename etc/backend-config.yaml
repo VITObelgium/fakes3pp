@@ -8,10 +8,17 @@ s3backends:
   #     given that the contents of this file is sensitive it should be exclusive to the user running the s3proxy.
   #     Relative paths are relative to the location of this file.
   # * endpoint should be protocol and hostname of how to reach the backend S3 API
+  # * requestFilters (optional) are rules for which the proxy answers 404 NoSuchKey without an upstream request.
+  #   Supported operations: GetObject, HeadObject. keyPatterns are anchored globs on the object key. See README.md.
   - region: waw3-1
     credentials:
       file: ./creds/cfc_creds.yaml
     endpoint: https://s3.waw3-1.cloudferro.com
+    # requestFilters:
+    #   - name: gdal-sidecars
+    #     buckets: [eodata]
+    #     operations: [GetObject, HeadObject]
+    #     keyPatterns: ["*.vat.dbf"]
   - region: eu-nl
     credentials:
       file: ./creds/otc_creds.yaml

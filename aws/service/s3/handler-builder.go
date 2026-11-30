@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 
 	"github.com/VITObelgium/fakes3pp/aws/service/s3/api"
@@ -91,6 +92,9 @@ func defaultRequester(r *http.Request) (*http.Response, error) {
 
 func justProxy(ctx context.Context, w http.ResponseWriter, r *http.Request, targetBackendId string, backendManager interfaces.BackendManager,
 	requester requesterFunc, corsHandler interfaces.CORSHandler) {
+	// Must be determined before re-targeting as that rewrites the URL to the backend.
+	bucket := requestctx.GetAccessLogStringInfo(r, "s3", L_BUCKET)
+	objectKey, hasObjectKey := getObjectKeyForFilter(r, bucket)
 	err := reTargetRequest(ctx, r, targetBackendId, backendManager)
 	if err == errInvalidBackendErr {
 		slog.WarnContext(ctx, "Invalid region was specified in the request", "error", err, "backendId", targetBackendId)
@@ -116,6 +120,13 @@ func justProxy(ctx context.Context, w http.ResponseWriter, r *http.Request, targ
 	slog.DebugContext(ctx, "Selected credential rule", "rule", selectedRule, "backendId", targetBackendId)
 	if selectedRule != "_legacy_default" && selectedRule != "default" {
 		requestctx.AddAccessLogInfo(r, "s3", slog.String("CredRule", selectedRule))
+	}
+	if hasObjectKey {
+		op, _ := requestctx.GetOperation(r).(api.S3Operation)
+		if ruleName, matched := backendManager.MatchRequestFilter(targetBackendId, bucket, objectKey, op); matched {
+			writeFilteredResponse(ctx, w, r, ruleName, bucket, targetBackendId, backendManager, corsHandler)
+			return
+		}
 	}
 	payloadHash := r.Header.Get(constants.AmzContentSHAKey)
 	if payloadHash == "STREAMING-UNSIGNED-PAYLOAD-TRAILER" {
@@ -157,7 +168,7 @@ func justProxy(ctx context.Context, w http.ResponseWriter, r *http.Request, targ
 	slog.DebugContext(ctx, "Going to perform request", "method", r.Method, "host", r.Host, "url", r.URL, "headers", r.Header)
 	resp, err := requester(r)
 	if err != nil {
-		requestctx.SetUpstreamHTTPStatus(r, -1)
+		requestctx.SetUpstreamHTTPStatus(r, requestctx.UpstreamStatusTransportError)
 		var upstreamResponse string
 		if resp != nil && resp.Body != nil {
 			b, err := io.ReadAll(resp.Body)
@@ -191,6 +202,36 @@ func justProxy(ctx context.Context, w http.ResponseWriter, r *http.Request, targ
 	} else {
 		slog.DebugContext(ctx, "End of proxying", "bytes", i, "error", err, "status", resp.Status, "headers", resp.Header, "trailer", r.Trailer)
 	}
+}
+
+// getObjectKeyForFilter returns the decoded object key of a path-style request for the given
+// bucket. It returns false when no key can be derived (e.g. virtual-hosted request or
+// bucket-level request) in which case request filters are not applied.
+func getObjectKeyForFilter(r *http.Request, bucket string) (string, bool) {
+	if bucket == "" || r.URL == nil {
+		return "", false
+	}
+	key, found := strings.CutPrefix(r.URL.Path, "/"+bucket+"/")
+	if !found || key == "" {
+		return "", false
+	}
+	return key, true
+}
+
+// writeFilteredResponse answers a request that matched a request filter as if the object
+// does not exist, without contacting the upstream backend.
+func writeFilteredResponse(ctx context.Context, w http.ResponseWriter, r *http.Request, ruleName, bucket, targetBackendId string,
+	backendManager interfaces.BackendManager, corsHandler interfaces.CORSHandler) {
+	requestctx.SetUpstreamHTTPStatus(r, requestctx.UpstreamStatusFiltered)
+	requestctx.AddAccessLogInfo(r, "s3", slog.String("FilterRule", ruleName))
+	corsHandler.SetHeaders(w, bucket, targetBackendId, backendManager)
+	if r.Method == http.MethodHead {
+		// HEAD responses carry no body
+		requestctx.SetErrorCode(ctx, ErrS3NoSuchKey)
+		w.WriteHeader(s3ErrCodes.ToS3Err(ErrS3NoSuchKey).HTTPStatusCode)
+		return
+	}
+	writeS3ErrorResponse(ctx, w, ErrS3NoSuchKey, nil)
 }
 
 // Take a request that is signed but strip signature and point it to new target.

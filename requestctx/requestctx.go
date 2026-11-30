@@ -47,7 +47,8 @@ type RequestCtx struct {
 
 	// Status as reported by the upstream service
 	//   0 means nothing received from upstream (e.g. error before sending upstream)
-	//  <0 means error encountered when performing request to upstream (while not receiving status from upstream)
+	//  -1 (UpstreamStatusTransportError) means error encountered when performing request to upstream (while not receiving status from upstream)
+	//  -2 (UpstreamStatusFiltered) means the proxy answered itself because a request filter matched
 	//  >0 means the status code as how it was send from the upstream
 	UpstreamHTTPStatus int
 
@@ -640,6 +641,14 @@ func GetRequestID(ctx context.Context) string {
 	}
 	return ""
 }
+
+// Special values for UpstreamHTTPStatus when no status was received from upstream.
+const (
+	// The request to upstream failed at transport level (DNS, connection, timeout, ...)
+	UpstreamStatusTransportError = -1
+	// No upstream request was made because a request filter matched
+	UpstreamStatusFiltered = -2
+)
 
 func SetUpstreamHTTPStatus(r *http.Request, code int) {
 	if rCtx := get(r); rCtx != nil {

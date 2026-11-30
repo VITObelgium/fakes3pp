@@ -491,7 +491,7 @@ func getBackendsConfigFromBytes(inputBytes []byte, legacyBehavior bool, relative
 		backendCfg := backendConfigEntry{}
 		err = backendCfg.fromBackendConfigFileEntry(backendRawCfg, relativepath)
 		if err != nil {
-			return nil, fmt.Errorf("invalid config %v resulted in %s", backendRawCfg, err)
+			return nil, fmt.Errorf("invalid config for backend %q: %w", backendRawCfg.RegionName, err)
 		}
 		result.backends[backendRawCfg.RegionName] = backendCfg
 	}

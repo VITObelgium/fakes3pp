@@ -1,6 +1,7 @@
 package interfaces
 
 import (
+	"github.com/VITObelgium/fakes3pp/aws/service/s3/api"
 	"github.com/aws/aws-sdk-go-v2/aws"
 )
 
@@ -42,6 +43,10 @@ type BackendManager interface {
 	BackendCredentialRetriever
 	BackendCredentialSelector
 	HasCapability(backendId string, capability S3Capability) bool
+
+	// MatchRequestFilter returns the name of the first configured request filter of the
+	// backend that matches the request and true, or "" and false when none matches.
+	MatchRequestFilter(backendId, bucket, key string, op api.S3Operation) (string, bool)
 }
 
 type Endpoint interface {

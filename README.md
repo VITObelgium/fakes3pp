@@ -65,6 +65,36 @@ Read `etc/README.md` on how to generate your own secrets and update your .env.do
 
 Also add more restricting policies under `etc/policies` to match your use cases.
 
+### Request filters
+
+Some clients probe for objects that never exist on a backend (e.g. GDAL requesting `*.vat.dbf` sidecar files).
+Per backend, `requestFilters` in `backend-config.yaml` let the proxy answer such requests itself with a
+`404 NoSuchKey` without making an upstream request:
+
+```yaml
+s3backends:
+  - region: eodata
+    ...
+    requestFilters:
+      - name: gdal-sidecars          # required, unique per backend; logged as s3.FilterRule
+        buckets: [eodata]            # optional, exact match; omitted means all buckets
+        operations: [GetObject, HeadObject]  # required; only GetObject and HeadObject are supported
+        keyPatterns: ["*.vat.dbf"]   # required
+```
+
+- Filters are evaluated after authentication, authorization and credential rule selection, so callers without
+  access still get `403 AccessDenied`.
+- `keyPatterns` are anchored, case-sensitive globs on the URL-decoded object key (without bucket):
+  `*` matches any sequence including `/`, `?` matches a single character.
+- Within a rule all fields must match and any entry of a list may match. Rules are evaluated in order, first match wins.
+- Requests for which no object key can be derived (e.g. virtual-hosted style) are never filtered.
+- Changes require a restart (no hot reload).
+
+The `Upstream HTTP status` field of the access log has the following special values:
+- `0`: no upstream request was attempted (e.g. authentication or authorization failure)
+- `-1`: the upstream request failed at transport level (DNS, connection, timeout, ...)
+- `-2`: no upstream request was made because a request filter matched (see `s3.FilterRule`)
+
 ### Run the proxy locally using podman
 
 After creating your private env config files the proxies can be started with the following `make` commands:

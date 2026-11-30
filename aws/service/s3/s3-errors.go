@@ -88,6 +88,8 @@ func writeS3ErrorResponse(ctx context.Context, w http.ResponseWriter, errCode S3
 	switch errCode {
 	case ErrS3InternalError:
 		slog.ErrorContext(ctx, "Sending S3 error response", "error", usererror.AsFlatSensitiveString(err))
+	case ErrS3NoSuchKey:
+		slog.DebugContext(ctx, "Sending S3 error response", "error", usererror.AsFlatSensitiveString(err))
 	case ErrS3UpstreamError:
 		slog.WarnContext(ctx, "Sending S3 error response", "error", usererror.AsFlatSensitiveString(err))
 	default:
@@ -126,6 +128,7 @@ const (
 	ErrS3InvalidRegion
 	ErrS3AuthorizationHeaderMalformed
 	ErrS3SlowDown
+	ErrS3NoSuchKey
 )
 
 type s3ErrorCodeMap map[S3ErrorCode]S3Error
@@ -190,5 +193,10 @@ var s3ErrCodes = s3ErrorCodeMap{
 		Code:           "SlowDown",
 		Description:    "Please reduce your request rate.",
 		HTTPStatusCode: http.StatusServiceUnavailable,
+	},
+	ErrS3NoSuchKey: {
+		Code:           "NoSuchKey",
+		Description:    "The specified key does not exist.",
+		HTTPStatusCode: http.StatusNotFound,
 	},
 }

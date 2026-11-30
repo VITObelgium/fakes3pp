@@ -349,6 +349,20 @@ s3:
         #           aws_access_key_id: KEY_DEFAULT
         #           aws_secret_access_key: SECRET_DEFAULT
 
+        # Optional per-backend request filters: matching requests get a 404 NoSuchKey
+        # from the proxy without any upstream request (access log: Upstream HTTP status -2
+        # and s3.FilterRule). Only GetObject and HeadObject are supported.
+        # keyPatterns are anchored, case-sensitive globs on the decoded object key
+        # ('*' also matches '/', '?' matches one character). buckets is optional.
+        #
+        # - region: "eodata"
+        #   endpoint: "https://eodata.localhost"
+        #   requestFilters:
+        #     - name: gdal-sidecars
+        #       buckets: [eodata]
+        #       operations: [GetObject, HeadObject]
+        #       keyPatterns: ["*.vat.dbf"]
+
 
     # CORS config
 

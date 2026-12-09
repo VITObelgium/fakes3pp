@@ -14,4 +14,5 @@ const (
 const (
 	IAMConditionS3Prefix     = "s3:prefix"
 	IAMConditionS3CopySource = "s3:x-amz-copy-source"
+	IAMConditionS3VersionId  = "s3:VersionId"
 )

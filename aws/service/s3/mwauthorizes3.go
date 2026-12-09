@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/VITObelgium/fakes3pp/aws/credentials"
@@ -15,8 +16,15 @@ import (
 	"github.com/VITObelgium/fakes3pp/aws/service/s3/interfaces"
 	"github.com/VITObelgium/fakes3pp/middleware"
 	"github.com/VITObelgium/fakes3pp/requestctx"
+	"github.com/VITObelgium/fakes3pp/usererror"
 	"github.com/VITObelgium/fakes3pp/utils"
 )
+
+// Whether the header was part of the signature verified during authentication
+func isHeaderSigned(r *http.Request, header string) bool {
+	signedHeaders, err := requestctx.GetSignedHeaders(r)
+	return err == nil && slices.Contains(signedHeaders, http.CanonicalHeaderKey(header))
+}
 
 const L_BUCKET = "Bucket" // The Bucket used in the request
 
@@ -46,12 +54,13 @@ func AWSAuthZS3(keyStorage utils.JWTVerifier, backendManager interfaces.BackendM
 			}
 			var maxExpiryTime = time.Now()
 			if middleware.IsPresignedAWSRequest(r) {
-				// Presigned URLs only sign the host header so a copy source would reach the backend unsigned
-				if r.Header.Get(headerCopySource) != "" {
-					writeS3ErrorResponse(r.Context(), w, ErrS3AccessDenied, errors.New("copy source is not supported for presigned requests"))
-					return
-				}
 				maxExpiryTime = presignCutoff.GetCutoffForPresignedUrl()
+			}
+			// Unsigned headers survive authentication so a copy source must be signed to prevent tampering.
+			// Presigned URLs only sign the host header so copies via presigned URLs are always rejected.
+			if r.Header.Get(headerCopySource) != "" && !isHeaderSigned(r, headerCopySource) {
+				writeS3ErrorResponse(r.Context(), w, ErrS3AccessDenied, errors.New("copy source header must be signed"))
+				return
 			}
 
 			if authorizeS3Action(r.Context(), sessionToken, targetRegion, getS3Action(r), w, r, maxExpiryTime, keyStorage, policyRetriever, vhi) {
@@ -96,6 +105,10 @@ func authorizeS3Action(ctx context.Context, sessionToken, targetRegion string, a
 	}
 	iamActions, err := newIamActionsFromS3Request(action, r, policySessionData, vhi)
 	if err != nil {
+		if usererror.Get(err) != nil {
+			writeS3ErrorResponse(ctx, w, ErrS3InvalidArgument, err)
+			return
+		}
 		slog.ErrorContext(ctx, "Could not get IAM actions from request", "error", err, "policy", sessionClaims.RoleARN)
 		writeS3ErrorResponse(ctx, w, ErrS3InternalError, nil)
 		return

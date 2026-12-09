@@ -17,6 +17,8 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/smithy-go"
+	smithymiddleware "github.com/aws/smithy-go/middleware"
+	smithyhttp "github.com/aws/smithy-go/transport/http"
 )
 
 var testPolicyPutOnlyARN = "arn:aws:iam::000000000000:role/PutOnly"
@@ -185,5 +187,43 @@ func TestCopyObjectWithPresignedUrlIsRejected(t *testing.T) {
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusForbidden {
 		t.Errorf("Expected 403 for presigned copy, got %d", resp.StatusCode)
+	}
+}
+
+// Unsigned headers survive authentication, so a copy source added to a signed PUT after signing must be rejected.
+func TestCopySourceAddedAfterSigningIsRejected(t *testing.T) {
+	tearDown, getSignedToken, stsServer, s3Server := testingFixture(t)
+	defer tearDown()
+	creds := getCopyTestCreds(t, testPolicyAllowAllARN, getSignedToken, stsServer)
+	client := testutils.GetTestClientS3(t, testRegion1, creds, s3Server)
+
+	addCopySourceAfterSigning := func(stack *smithymiddleware.Stack) error {
+		return stack.Finalize.Add(smithymiddleware.FinalizeMiddlewareFunc("tamper",
+			func(ctx context.Context, in smithymiddleware.FinalizeInput, next smithymiddleware.FinalizeHandler) (smithymiddleware.FinalizeOutput, smithymiddleware.Metadata, error) {
+				if req, ok := in.Request.(*smithyhttp.Request); ok {
+					req.Header.Set("X-Amz-Copy-Source", fmt.Sprintf("%s/%s", testingBucketNameBackenddetails, testTeamFile))
+				}
+				return next.HandleFinalize(ctx, in)
+			}), smithymiddleware.After)
+	}
+	key := "copies/tampered.txt"
+	_, err := client.PutObject(context.TODO(), &s3.PutObjectInput{
+		Bucket: &testingBucketNameBackenddetails,
+		Key:    &key,
+	}, s3.WithAPIOptions(addCopySourceAfterSigning))
+	var oe smithy.APIError
+	if !errors.As(err, &oe) || oe.ErrorCode() != "AccessDenied" {
+		t.Errorf("Expected AccessDenied for unsigned copy source, got %v", err)
+	}
+}
+
+func TestCopyObjectWithMalformedSourceIsBadRequest(t *testing.T) {
+	tearDown, getSignedToken, stsServer, s3Server := testingFixture(t)
+	defer tearDown()
+	creds := getCopyTestCreds(t, testPolicyAllowAllARN, getSignedToken, stsServer)
+
+	err := copyTestBucketObject(t, testRegion1, "", "copies/malformed.txt", creds, s3Server)
+	if err == nil || err.ErrorCode() != "InvalidArgument" {
+		t.Errorf("Expected InvalidArgument for malformed copy source, got %v", err)
 	}
 }

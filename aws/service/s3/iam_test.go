@@ -3,6 +3,8 @@ package s3
 import (
 	"net/http/httptest"
 	"testing"
+
+	"github.com/VITObelgium/fakes3pp/usererror"
 )
 
 func TestGetCopySourceFromRequest(t *testing.T) {
@@ -20,6 +22,7 @@ func TestGetCopySourceFromRequest(t *testing.T) {
 		{name: "empty key", header: "b/", wantErr: true},
 		{name: "empty version", header: "b/k?versionId=", wantErr: true},
 		{name: "other query", header: "b/k?foo=bar", wantErr: true},
+		{name: "version and other query", header: "b/k?versionId=a&foo=bar", wantErr: true},
 		{name: "bad encoding", header: "b/%zz", wantErr: true},
 	}
 	for _, tc := range tests {
@@ -30,6 +33,8 @@ func TestGetCopySourceFromRequest(t *testing.T) {
 			if tc.wantErr {
 				if err == nil {
 					t.Errorf("expected error, got bucket=%q key=%q versionId=%q", bucket, key, versionId)
+				} else if !usererror.IsUserFacing(err) {
+					t.Errorf("expected a user facing error, got %s", err)
 				}
 				return
 			}

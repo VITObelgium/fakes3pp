@@ -305,12 +305,18 @@ func runUploadPartCopyAndReturnError(t *testing.T, s server.Serverable) error {
 	return err
 }
 
-func expectedCopyActions(srcAction string) []iam.IAMAction {
+func expectedCopyActions(versionId string) []iam.IAMAction {
+	src := iam.NewIamAction(actionnames.IAMActionS3GetObject, copySourceFullObjectARN, nil)
+	if versionId != "" {
+		src = iam.NewIamAction(actionnames.IAMActionS3GetObjectVersion, copySourceFullObjectARN, nil).AddContext(contextType{
+			actionnames.IAMConditionS3VersionId: policy.NewConditionValueString(true, versionId),
+		})
+	}
 	return []iam.IAMAction{
 		iam.NewIamAction(actionnames.IAMActionS3PutObject, putObjectFullObjectARN, nil).AddContext(contextType{
 			actionnames.IAMConditionS3CopySource: policy.NewConditionValueString(true, copySourceTestBucket+"/"+copySourceTestKey),
 		}),
-		iam.NewIamAction(srcAction, copySourceFullObjectARN, nil),
+		src,
 	}
 }
 
@@ -422,17 +428,17 @@ func getApiAndIAMActionTestCases() []apiAndIAMActionTestCase {
 		{
 			ApiAction:       "CopyObject",
 			ApiCall:         runCopyObjectAndReturnError,
-			ExpectedActions: expectedCopyActions(actionnames.IAMActionS3GetObject),
+			ExpectedActions: expectedCopyActions(""),
 		},
 		{
 			ApiAction:       "CopyObject",
 			ApiCall:         runCopyObjectVersionAndReturnError,
-			ExpectedActions: expectedCopyActions(actionnames.IAMActionS3GetObjectVersion),
+			ExpectedActions: expectedCopyActions(copySourceTestVersionId),
 		},
 		{
 			ApiAction:       "UploadPartCopy",
 			ApiCall:         runUploadPartCopyAndReturnError,
-			ExpectedActions: expectedCopyActions(actionnames.IAMActionS3GetObject),
+			ExpectedActions: expectedCopyActions(""),
 		},
 	}
 	return iamActionTestCases

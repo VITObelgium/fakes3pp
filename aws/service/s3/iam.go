@@ -13,6 +13,7 @@ import (
 	"github.com/VITObelgium/fakes3pp/aws/service/s3/api"
 	"github.com/VITObelgium/fakes3pp/aws/service/s3/interfaces"
 	"github.com/VITObelgium/fakes3pp/requestctx"
+	"github.com/VITObelgium/fakes3pp/usererror"
 	"github.com/micahhausler/aws-iam-policy/policy"
 )
 
@@ -53,31 +54,35 @@ func getS3BucketFromRequest(req *http.Request, vhi interfaces.VirtualHosterIdent
 const headerCopySource = "X-Amz-Copy-Source"
 
 // Parse the x-amz-copy-source header which has the form [/]bucket/key[?versionId=id] with a URL-encoded key.
+// Errors are user errors as they are caused by invalid client input.
 // https://docs.aws.amazon.com/AmazonS3/latest/API/API_CopyObject.html#API_CopyObject_RequestSyntax
 func getCopySourceFromRequest(req *http.Request) (bucket, key, versionId string, err error) {
 	raw := req.Header.Get(headerCopySource)
+	invalid := func(msg string) error {
+		return usererror.New(fmt.Errorf("invalid copy source %q: %s", raw, msg), "Invalid copy source: "+msg)
+	}
 	path, query, hasQuery := strings.Cut(raw, "?")
 	if hasQuery {
 		q, err := url.ParseQuery(query)
 		if err != nil {
-			return "", "", "", fmt.Errorf("invalid copy source query: %w", err)
+			return "", "", "", invalid("query cannot be parsed")
 		}
 		versionId = q.Get("versionId")
-		if versionId == "" {
-			return "", "", "", errors.New("copy source query only supports a non-empty versionId")
+		if versionId == "" || len(q) != 1 {
+			return "", "", "", invalid("only a non-empty versionId query parameter is supported")
 		}
 	}
 	path, err = url.PathUnescape(path)
 	if err != nil {
-		return "", "", "", fmt.Errorf("invalid copy source encoding: %w", err)
+		return "", "", "", invalid("bad URL encoding")
 	}
 	path = strings.TrimPrefix(path, "/")
 	if strings.HasPrefix(path, "arn:") {
-		return "", "", "", errors.New("access point copy sources are not supported")
+		return "", "", "", invalid("access point copy sources are not supported")
 	}
 	bucket, key, _ = strings.Cut(path, "/")
 	if bucket == "" || key == "" {
-		return "", "", "", fmt.Errorf("copy source must be of the form bucket/key: %q", raw)
+		return "", "", "", invalid("must be of the form bucket/key")
 	}
 	return bucket, key, versionId, nil
 }
@@ -136,6 +141,11 @@ func newIamActionsFromS3Request(api_action api.S3Operation, req *http.Request, s
 			makeS3ObjectArn(srcBucket, srcKey),
 			session,
 		)
+		if srcVersionId != "" {
+			src = src.AddContext(map[string]*policy.ConditionValue{
+				actionnames.IAMConditionS3VersionId: policy.NewConditionValueString(true, srcVersionId),
+			})
+		}
 		actions = append(actions, dst, src)
 	case api.GetObject, api.HeadObject:
 		bucket, key, err = getS3ObjectFromRequest(req, vhi)

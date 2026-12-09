@@ -20,11 +20,13 @@ func _() {
 	_ = x[AbortMultipartUpload-9]
 	_ = x[UploadPart-10]
 	_ = x[ListObjects-11]
+	_ = x[CopyObject-12]
+	_ = x[UploadPartCopy-13]
 }
 
-const _S3Operation_name = "UnknownOperationListObjectsV2GetObjectListBucketsHeadBucketHeadObjectPutObjectCreateMultipartUploadCompleteMultipartUploadAbortMultipartUploadUploadPartListObjects"
+const _S3Operation_name = "UnknownOperationListObjectsV2GetObjectListBucketsHeadBucketHeadObjectPutObjectCreateMultipartUploadCompleteMultipartUploadAbortMultipartUploadUploadPartListObjectsCopyObjectUploadPartCopy"
 
-var _S3Operation_index = [...]uint8{0, 16, 29, 38, 49, 59, 69, 78, 99, 122, 142, 152, 163}
+var _S3Operation_index = [...]uint8{0, 16, 29, 38, 49, 59, 69, 78, 99, 122, 142, 152, 163, 173, 187}
 
 func (i S3Operation) String() string {
 	if i < 0 || i >= S3Operation(len(_S3Operation_index)-1) {

@@ -16,4 +16,6 @@ const (
 	AbortMultipartUpload
 	UploadPart
 	ListObjects
+	CopyObject
+	UploadPartCopy
 )

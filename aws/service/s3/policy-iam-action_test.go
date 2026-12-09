@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"reflect"
 	"sync"
 	"testing"
@@ -252,6 +253,73 @@ func runUploadPartAndReturnError(t *testing.T, s server.Serverable) error {
 	return err
 }
 
+var copySourceTestBucket = "srcbucket"
+var copySourceTestKey = "src/key with space.txt"
+var copySourceTestVersionId = "v1"
+var copySourceFullObjectARN = fmt.Sprintf("arn:aws:s3:::%s/%s", copySourceTestBucket, copySourceTestKey)
+
+// The copy source header must be URL-encoded by the client
+var copySourceTestHeader = copySourceTestBucket + "/" + url.PathEscape(copySourceTestKey)
+
+func runCopyObjectAndReturnErrorWithSource(t *testing.T, s server.Serverable, copySource string) error {
+	client, max1Sec, cancel := getAnonymousS3TestClient(t, s)
+
+	input := s3.CopyObjectInput{
+		Bucket:     &testBucketName,
+		Key:        &putObjectTestKey,
+		CopySource: &copySource,
+	}
+	defer cancel()
+	_, err := client.CopyObject(max1Sec, &input)
+	if err == nil {
+		t.Error("Should have encountered error but did not")
+	}
+	return err
+}
+
+func runCopyObjectAndReturnError(t *testing.T, s server.Serverable) error {
+	return runCopyObjectAndReturnErrorWithSource(t, s, copySourceTestHeader)
+}
+
+func runCopyObjectVersionAndReturnError(t *testing.T, s server.Serverable) error {
+	return runCopyObjectAndReturnErrorWithSource(t, s, "/"+copySourceTestHeader+"?versionId="+copySourceTestVersionId)
+}
+
+func runUploadPartCopyAndReturnError(t *testing.T, s server.Serverable) error {
+	client, max1Sec, cancel := getAnonymousS3TestClient(t, s)
+	testId := "Thisisjustastringfortesting"
+	var partNumber int32 = 1
+
+	input := s3.UploadPartCopyInput{
+		Bucket:     &testBucketName,
+		Key:        &putObjectTestKey,
+		UploadId:   &testId,
+		PartNumber: &partNumber,
+		CopySource: &copySourceTestHeader,
+	}
+	defer cancel()
+	_, err := client.UploadPartCopy(max1Sec, &input)
+	if err == nil {
+		t.Error("Should have encountered error but did not")
+	}
+	return err
+}
+
+func expectedCopyActions(versionId string) []iam.IAMAction {
+	src := iam.NewIamAction(actionnames.IAMActionS3GetObject, copySourceFullObjectARN, nil)
+	if versionId != "" {
+		src = iam.NewIamAction(actionnames.IAMActionS3GetObjectVersion, copySourceFullObjectARN, nil).AddContext(contextType{
+			actionnames.IAMConditionS3VersionId: policy.NewConditionValueString(true, versionId),
+		})
+	}
+	return []iam.IAMAction{
+		iam.NewIamAction(actionnames.IAMActionS3PutObject, putObjectFullObjectARN, nil).AddContext(contextType{
+			actionnames.IAMConditionS3CopySource: policy.NewConditionValueString(true, copySourceTestBucket+"/"+copySourceTestKey),
+		}),
+		src,
+	}
+}
+
 type s3CallTestFunc func(*testing.T, server.Serverable) error
 type contextType map[string]*policy.ConditionValue
 
@@ -357,6 +425,21 @@ func getApiAndIAMActionTestCases() []apiAndIAMActionTestCase {
 				iam.NewIamAction(actionnames.IAMActionS3PutObject, putObjectFullObjectARN, nil),
 			},
 		},
+		{
+			ApiAction:       "CopyObject",
+			ApiCall:         runCopyObjectAndReturnError,
+			ExpectedActions: expectedCopyActions(""),
+		},
+		{
+			ApiAction:       "CopyObject",
+			ApiCall:         runCopyObjectVersionAndReturnError,
+			ExpectedActions: expectedCopyActions(copySourceTestVersionId),
+		},
+		{
+			ApiAction:       "UploadPartCopy",
+			ApiCall:         runUploadPartCopyAndReturnError,
+			ExpectedActions: expectedCopyActions(""),
+		},
 	}
 	return iamActionTestCases
 }
@@ -371,6 +454,8 @@ type bucketLoggingTestCase struct {
 	// the call.  Empty string means the operation has no bucket (e.g.
 	// ListBuckets) and the log entry is expected to be empty.
 	WantBucket string
+	// WantCopySource holds the expected CopySourceBucket, CopySourceKey and CopySourceVersionId log values
+	WantCopySource [3]string
 }
 
 func getBucketLoggingTestCases() []bucketLoggingTestCase {
@@ -384,6 +469,12 @@ func getBucketLoggingTestCases() []bucketLoggingTestCase {
 		{ApiAction: "UploadPart", ApiCall: runUploadPartAndReturnError, WantBucket: testBucketName},
 		{ApiAction: "CompleteMultipartUpload", ApiCall: runCompleteMultipartUploadAndReturnError, WantBucket: testBucketName},
 		{ApiAction: "ListBuckets", ApiCall: runListBucketsAndReturnError, WantBucket: ""},
+		{ApiAction: "CopyObject", ApiCall: runCopyObjectAndReturnError, WantBucket: testBucketName,
+			WantCopySource: [3]string{copySourceTestBucket, copySourceTestKey, ""}},
+		{ApiAction: "CopyObjectVersion", ApiCall: runCopyObjectVersionAndReturnError, WantBucket: testBucketName,
+			WantCopySource: [3]string{copySourceTestBucket, copySourceTestKey, copySourceTestVersionId}},
+		{ApiAction: "UploadPartCopy", ApiCall: runUploadPartCopyAndReturnError, WantBucket: testBucketName,
+			WantCopySource: [3]string{copySourceTestBucket, copySourceTestKey, ""}},
 	}
 }
 
@@ -391,9 +482,10 @@ func getBucketLoggingTestCases() []bucketLoggingTestCase {
 // L_BUCKET in the access-log group so that TestBucketIsLoggedInAccessLog can
 // inspect it.
 type StubCaptureBucketLog struct {
-	t              *testing.T
-	capturedLock   sync.Mutex
-	capturedBucket string
+	t               *testing.T
+	capturedLock    sync.Mutex
+	capturedBucket  string
+	capturedCopySrc [3]string
 }
 
 func newStubCaptureBucketLog(t *testing.T) *StubCaptureBucketLog {
@@ -420,6 +512,11 @@ func (s *StubCaptureBucketLog) Build(_ interfaces.BackendManager, _ interfaces.C
 		bucket := requestctx.GetAccessLogStringInfo(r, "s3", L_BUCKET)
 		s.capturedLock.Lock()
 		s.capturedBucket = bucket
+		s.capturedCopySrc = [3]string{
+			requestctx.GetAccessLogStringInfo(r, "s3", L_COPY_SOURCE_BUCKET),
+			requestctx.GetAccessLogStringInfo(r, "s3", L_COPY_SOURCE_KEY),
+			requestctx.GetAccessLogStringInfo(r, "s3", L_COPY_SOURCE_VERSION_ID),
+		}
 		s.capturedLock.Unlock()
 		writeS3ErrorResponse(
 			r.Context(),
@@ -444,9 +541,13 @@ func TestBucketIsLoggedInAccessLog(t *testing.T) {
 			_ = tc.ApiCall(t, s)
 			stub.capturedLock.Lock()
 			got := stub.capturedBucket
+			gotCopySrc := stub.capturedCopySrc
 			stub.capturedLock.Unlock()
 			if got != tc.WantBucket {
 				t.Errorf("%s: access log Bucket = %q, want %q", tc.ApiAction, got, tc.WantBucket)
+			}
+			if gotCopySrc != tc.WantCopySource {
+				t.Errorf("%s: access log copy source = %q, want %q", tc.ApiAction, gotCopySrc, tc.WantCopySource)
 			}
 		})
 	}

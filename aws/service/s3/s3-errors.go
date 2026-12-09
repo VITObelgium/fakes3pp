@@ -129,6 +129,7 @@ const (
 	ErrS3AuthorizationHeaderMalformed
 	ErrS3SlowDown
 	ErrS3NoSuchKey
+	ErrS3InvalidArgument
 )
 
 type s3ErrorCodeMap map[S3ErrorCode]S3Error
@@ -198,5 +199,10 @@ var s3ErrCodes = s3ErrorCodeMap{
 		Code:           "NoSuchKey",
 		Description:    "The specified key does not exist.",
 		HTTPStatusCode: http.StatusNotFound,
+	},
+	ErrS3InvalidArgument: {
+		Code:           "InvalidArgument",
+		Description:    "Invalid Argument",
+		HTTPStatusCode: http.StatusBadRequest,
 	},
 }

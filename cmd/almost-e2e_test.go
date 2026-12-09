@@ -202,6 +202,8 @@ func defaultPolicyFixture(t testing.TB) (teardown func()) {
 			}`,
 			testPolicyAllowTeamFolderARN:   testPolicyAllowTeamFolder,
 			testPolicyAllowAllInRegion1ARN: testPolicyAllowAllInRegion1,
+			testPolicyPutOnlyARN:           testPolicyPutOnly,
+			testPolicyCopyTeamFileOnlyARN:  testPolicyCopyTeamFileOnly,
 		},
 	)
 }

@@ -35,6 +35,13 @@ func RegisterOperation() middleware.Middleware {
 		registerOperation(api.HeadBucket))
 	s3Router.Methods(http.MethodHead).HandlerFunc(
 		registerOperation(api.HeadObject))
+	// Copy operations must be matched before their non-copy counterparts as they only differ by header
+	// https://docs.aws.amazon.com/AmazonS3/latest/API/API_UploadPartCopy.html
+	s3Router.Methods(http.MethodPut).Queries("partNumber", "{pn:.*}", "uploadId", "{ui:.*}").
+		HeadersRegexp(headerCopySource, ".+").HandlerFunc(registerOperation(api.UploadPartCopy))
+	// https://docs.aws.amazon.com/AmazonS3/latest/API/API_CopyObject.html
+	s3Router.Methods(http.MethodPut).HeadersRegexp(headerCopySource, ".+").HandlerFunc(
+		registerOperation(api.CopyObject))
 	s3Router.Methods(http.MethodPut).Queries("partNumber", "{pn:.*}", "uploadId", "{ui:.*}").HandlerFunc(
 		registerOperation(api.UploadPart))
 	s3Router.Methods(http.MethodPut).HandlerFunc(

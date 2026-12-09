@@ -20,6 +20,13 @@ import (
 
 const L_BUCKET = "Bucket" // The Bucket used in the request
 
+// Source object of CopyObject/UploadPartCopy requests
+const (
+	L_COPY_SOURCE_BUCKET     = "CopySourceBucket"
+	L_COPY_SOURCE_KEY        = "CopySourceKey"
+	L_COPY_SOURCE_VERSION_ID = "CopySourceVersionId"
+)
+
 // Authorization middleware is responsible for the following:
 // Make sure the action is authorized as per request context
 func AWSAuthZS3(keyStorage utils.JWTVerifier, backendManager interfaces.BackendManager, policyRetriever iaminterfaces.PolicyRetriever,
@@ -39,6 +46,11 @@ func AWSAuthZS3(keyStorage utils.JWTVerifier, backendManager interfaces.BackendM
 			}
 			var maxExpiryTime = time.Now()
 			if middleware.IsPresignedAWSRequest(r) {
+				// Presigned URLs only sign the host header so a copy source would reach the backend unsigned
+				if r.Header.Get(headerCopySource) != "" {
+					writeS3ErrorResponse(r.Context(), w, ErrS3AccessDenied, errors.New("copy source is not supported for presigned requests"))
+					return
+				}
 				maxExpiryTime = presignCutoff.GetCutoffForPresignedUrl()
 			}
 

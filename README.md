@@ -30,7 +30,14 @@ This section details the actions that can be handled by the proxy
 - CompleteMultipartUpload
 - AbortMultipartUpload
 - UploadPart
+- CopyObject
+- UploadPartCopy
 
+CopyObject and UploadPartCopy require `s3:PutObject` on the destination and `s3:GetObject` on the source
+(`s3:GetObjectVersion` when a `versionId` is given). The `s3:x-amz-copy-source` condition key (`bucket/key`) is
+available on the `s3:PutObject` action. The source is logged in the access log as `s3.CopySourceBucket`,
+`s3.CopySourceKey` and `s3.CopySourceVersionId`. Copies are only possible within a single backend (the one selected
+by the request region), and copy requests using presigned URLs are rejected.
 #### STS
  - AssumeRoleWithWebIdentity
 

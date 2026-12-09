@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strings"
 
 	"github.com/VITObelgium/fakes3pp/aws/service/iam"
@@ -49,6 +50,38 @@ func getS3BucketFromRequest(req *http.Request, vhi interfaces.VirtualHosterIdent
 	return bucketName, nil
 }
 
+const headerCopySource = "X-Amz-Copy-Source"
+
+// Parse the x-amz-copy-source header which has the form [/]bucket/key[?versionId=id] with a URL-encoded key.
+// https://docs.aws.amazon.com/AmazonS3/latest/API/API_CopyObject.html#API_CopyObject_RequestSyntax
+func getCopySourceFromRequest(req *http.Request) (bucket, key, versionId string, err error) {
+	raw := req.Header.Get(headerCopySource)
+	path, query, hasQuery := strings.Cut(raw, "?")
+	if hasQuery {
+		q, err := url.ParseQuery(query)
+		if err != nil {
+			return "", "", "", fmt.Errorf("invalid copy source query: %w", err)
+		}
+		versionId = q.Get("versionId")
+		if versionId == "" {
+			return "", "", "", errors.New("copy source query only supports a non-empty versionId")
+		}
+	}
+	path, err = url.PathUnescape(path)
+	if err != nil {
+		return "", "", "", fmt.Errorf("invalid copy source encoding: %w", err)
+	}
+	path = strings.TrimPrefix(path, "/")
+	if strings.HasPrefix(path, "arn:") {
+		return "", "", "", errors.New("access point copy sources are not supported")
+	}
+	bucket, key, _ = strings.Cut(path, "/")
+	if bucket == "" || key == "" {
+		return "", "", "", fmt.Errorf("copy source must be of the form bucket/key: %q", raw)
+	}
+	return bucket, key, versionId, nil
+}
+
 // Buid a new IAM action based out of an HTTP Request. The IAM action should resemble the required
 // Permissions. The api_action is passed in as a string argument
 func newIamActionsFromS3Request(api_action api.S3Operation, req *http.Request, session *iam.PolicySessionData, vhi interfaces.VirtualHosterIdentifier) (actions []iam.IAMAction, err error) {
@@ -70,6 +103,40 @@ func newIamActionsFromS3Request(api_action api.S3Operation, req *http.Request, s
 			session,
 		)
 		actions = append(actions, a)
+	// Copies need write permission on the destination and read permission on the source
+	// https://docs.aws.amazon.com/AmazonS3/latest/API/API_CopyObject.html#API_CopyObject_RequestSyntax
+	case api.CopyObject, api.UploadPartCopy:
+		bucket, key, err = getS3ObjectFromRequest(req, vhi)
+		if err != nil {
+			return nil, err
+		}
+		var srcBucket, srcKey, srcVersionId string
+		srcBucket, srcKey, srcVersionId, err = getCopySourceFromRequest(req)
+		if err != nil {
+			return nil, err
+		}
+		srcLogAttrs := []slog.Attr{slog.String(L_COPY_SOURCE_BUCKET, srcBucket), slog.String(L_COPY_SOURCE_KEY, srcKey)}
+		srcAction := actionnames.IAMActionS3GetObject
+		if srcVersionId != "" {
+			srcAction = actionnames.IAMActionS3GetObjectVersion
+			srcLogAttrs = append(srcLogAttrs, slog.String(L_COPY_SOURCE_VERSION_ID, srcVersionId))
+		}
+		requestctx.AddAccessLogInfo(req, "s3", srcLogAttrs...)
+		dst := iam.NewIamAction(
+			actionnames.IAMActionS3PutObject,
+			makeS3ObjectArn(bucket, key),
+			session,
+		).AddContext(
+			map[string]*policy.ConditionValue{
+				actionnames.IAMConditionS3CopySource: policy.NewConditionValueString(true, srcBucket+"/"+srcKey),
+			},
+		)
+		src := iam.NewIamAction(
+			srcAction,
+			makeS3ObjectArn(srcBucket, srcKey),
+			session,
+		)
+		actions = append(actions, dst, src)
 	case api.GetObject, api.HeadObject:
 		bucket, key, err = getS3ObjectFromRequest(req, vhi)
 		if err != nil {
